@@ -816,7 +816,7 @@ func (a *App) execChatGotoFlow(node *ChatNode, ctx *chatNodeCtx) (nodeOutcome, e
 			"node", node.ID, "flow_id", targetID)
 		return nodeOutcome{}, nil
 	}
-	if target.WhatsAppAccount != ctx.session.WhatsAppAccount {
+	if target.WhatsAppAccount != "" && ctx.session.WhatsAppAccount != "" && target.WhatsAppAccount != ctx.session.WhatsAppAccount {
 		a.Log.Warn("goto_flow target belongs to a different WA account; refusing",
 			"node", node.ID, "target_account", target.WhatsAppAccount,
 			"session_account", ctx.session.WhatsAppAccount)
