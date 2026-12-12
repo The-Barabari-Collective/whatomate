@@ -196,6 +196,18 @@ func (a *App) processIncomingMessageFull(phoneNumberID string, msg IncomingTextM
 	// Clear chatbot tracking since client has replied
 	a.ClearContactChatbotTracking(contact.ID)
 
+	// A message that is exactly a flow trigger keyword restarts the bot, even
+	// after a handoff: close the contact's open transfers so the flow can run.
+	// Exact match only, so normal chat with an agent never reopens the bot.
+	var exactFlow *models.ChatbotFlow
+	if buttonID == "" {
+		exactFlow = a.matchExactFlowTrigger(account.OrganizationID, messageText)
+	}
+	restartFlow := exactFlow != nil
+	if restartFlow {
+		a.closeActiveTransfersForRestart(account.OrganizationID, contact.ID)
+	}
+
 	// Check for active agent transfer - skip chatbot processing if transferred
 	if a.hasActiveAgentTransfer(account.OrganizationID, contact.ID) {
 		a.Log.Info("Contact has active agent transfer, skipping chatbot processing",
@@ -279,6 +291,13 @@ func (a *App) processIncomingMessageFull(phoneNumberID string, msg IncomingTextM
 	// Check if user is in an active flow. After Phase 4.2 every flow has
 	// a v2 Graph populated; any flow without one is a misconfiguration
 	// (manual DB edit or failed backfill) — log and exit cleanly.
+	if session.CurrentFlowID != nil && restartFlow {
+		// The trigger keyword wins over a flow in progress (e.g. the contact
+		// got stuck and typed the keyword again): drop it and start fresh below.
+		session.CurrentFlowID = nil
+		session.CurrentStep = ""
+		session.StepRetries = 0
+	}
 	if session.CurrentFlowID != nil {
 		flow, err := a.getChatbotFlowByIDCached(account.OrganizationID, *session.CurrentFlowID)
 		if err != nil || flow == nil {
@@ -297,8 +316,14 @@ func (a *App) processIncomingMessageFull(phoneNumberID string, msg IncomingTextM
 		return
 	}
 
-	// Try to match flow trigger keywords first (before greeting to avoid duplicate messages)
-	if flow := a.matchFlowTrigger(account.OrganizationID, messageText); flow != nil {
+	// Try to match flow trigger keywords first (before greeting to avoid duplicate messages).
+	// An exact keyword match wins over a substring match, so "agencydemo-website"
+	// starts that flow rather than whichever flow has "agencydemo".
+	flow := exactFlow
+	if flow == nil {
+		flow = a.matchFlowTrigger(account.OrganizationID, messageText)
+	}
+	if flow != nil {
 		if flow.Graph == nil {
 			a.Log.Error("Triggered chatbot flow has no v2 graph; ignoring", "flow", flow.ID)
 			return
@@ -720,6 +745,50 @@ func (a *App) matchFlowTrigger(orgID uuid.UUID, messageText string) *models.Chat
 		}
 	}
 	return nil
+}
+
+// matchExactFlowTrigger returns the flow whose trigger keyword equals the
+// whole message (trimmed, case-insensitive), or nil.
+func (a *App) matchExactFlowTrigger(orgID uuid.UUID, messageText string) *models.ChatbotFlow {
+	msg := strings.ToLower(strings.TrimSpace(messageText))
+	if msg == "" {
+		return nil
+	}
+	flows, err := a.getChatbotFlowsCached(orgID)
+	if err != nil {
+		return nil
+	}
+	for i := range flows {
+		for _, keyword := range flows[i].TriggerKeywords {
+			if strings.ToLower(strings.TrimSpace(keyword)) == msg {
+				return &flows[i]
+			}
+		}
+	}
+	return nil
+}
+
+// closeActiveTransfersForRestart marks the contact's active transfers as
+// resumed (no agent) because the contact restarted the bot with a keyword.
+func (a *App) closeActiveTransfersForRestart(orgID, contactID uuid.UUID) {
+	var transfers []models.AgentTransfer
+	if err := a.DB.Where("organization_id = ? AND contact_id = ? AND status = ?",
+		orgID, contactID, models.TransferStatusActive).Find(&transfers).Error; err != nil {
+		a.Log.Error("Failed to load transfers for keyword restart", "error", err, "contact_id", contactID)
+		return
+	}
+	now := time.Now()
+	for i := range transfers {
+		t := &transfers[i]
+		t.Status = models.TransferStatusResumed
+		t.ResumedAt = &now
+		if err := a.DB.Save(t).Error; err != nil {
+			a.Log.Error("Failed to close transfer for keyword restart", "error", err, "transfer_id", t.ID)
+			continue
+		}
+		a.Log.Info("Transfer closed by trigger keyword", "transfer_id", t.ID, "contact_id", contactID)
+		a.broadcastTransferResumed(t)
+	}
 }
 
 // startFlow initiates a chatbot flow for a user
