@@ -66,6 +66,9 @@ type OutgoingMessageRequest struct {
 	HeaderMediaFilename string            // Filename — required by Meta for DOCUMENT headers
 	ButtonURLParams     map[string]string // Button index (as string) -> dynamic URL param value
 
+	// Contact card messages
+	Contacts []whatsapp.ContactCard
+
 	// WhatsApp Flow messages
 	FlowID          string // Meta Flow ID
 	FlowHeader      string // Optional header text for flow
@@ -222,6 +225,9 @@ func (a *App) SendOutgoingMessage(ctx context.Context, req OutgoingMessageReques
 			components = append(components, buttonComponents...)
 			return a.WhatsApp.SendTemplateMessage(sendCtx, waAccount, rcpt, req.Template.Name, req.Template.Language, components)
 
+		case models.MessageTypeContacts:
+			return a.WhatsApp.SendContactsMessage(sendCtx, waAccount, rcpt, req.Contacts)
+
 		case models.MessageTypeFlow:
 			if req.FlowID == "" {
 				return "", fmt.Errorf("flow ID is required for flow messages")
@@ -301,6 +307,19 @@ func (a *App) createOutgoingMessage(req OutgoingMessageRequest, opts MessageSend
 	case models.MessageTypeInteractive:
 		msg.Content = req.BodyText
 		msg.InteractiveData = a.buildInteractiveData(req)
+
+	case models.MessageTypeContacts:
+		// Same shape as incoming contact cards, so the chat view renders them.
+		cards := make([]map[string]any, 0, len(req.Contacts))
+		for _, card := range req.Contacts {
+			cards = append(cards, map[string]any{
+				"name":   card.Name,
+				"phones": []string{"+" + strings.TrimPrefix(card.Phone, "+")},
+			})
+		}
+		if b, err := json.Marshal(cards); err == nil {
+			msg.Content = string(b)
+		}
 
 	case models.MessageTypeFlow:
 		msg.Content = req.BodyText
@@ -617,6 +636,8 @@ func (a *App) getMessagePreview(req OutgoingMessageRequest) string {
 		return truncateString(req.BodyText, 100)
 	case models.MessageTypeFlow:
 		return truncateString(req.BodyText, 100)
+	case models.MessageTypeContacts:
+		return "[Contact]"
 	case models.MessageTypeTemplate:
 		if req.Template != nil {
 			return fmt.Sprintf("[Template: %s]", req.Template.DisplayName)
