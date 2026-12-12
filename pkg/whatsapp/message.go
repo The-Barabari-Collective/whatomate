@@ -60,6 +60,60 @@ func (c *Client) SendTextMessage(ctx context.Context, account *Account, rcpt Rec
 	return messageID, nil
 }
 
+// ContactCard is one contact in a WhatsApp contacts (contact card) message.
+type ContactCard struct {
+	Name  string // Shown on the card
+	Phone string // Digits with country code, e.g. "919876543210"
+}
+
+// SendContactsMessage sends one message holding one or more contact cards.
+// Each card carries the number's wa_id, so WhatsApp shows a "Message" button
+// that opens a chat with that contact.
+func (c *Client) SendContactsMessage(ctx context.Context, account *Account, rcpt Recipient, cards []ContactCard) (string, error) {
+	if len(cards) == 0 {
+		return "", fmt.Errorf("at least one contact card is required")
+	}
+	contacts := make([]map[string]any, 0, len(cards))
+	for _, card := range cards {
+		digits := strings.TrimPrefix(strings.TrimSpace(card.Phone), "+")
+		name := strings.TrimSpace(card.Name)
+		if name == "" {
+			name = "+" + digits
+		}
+		contacts = append(contacts, map[string]any{
+			"name": map[string]any{
+				"formatted_name": name,
+				"first_name":     name,
+			},
+			"phones": []map[string]any{{
+				"phone": "+" + digits,
+				"type":  "CELL",
+				"wa_id": digits,
+			}},
+		})
+	}
+	payload := map[string]any{
+		"messaging_product": "whatsapp",
+		"recipient_type":    "individual",
+		"type":              "contacts",
+		"contacts":          contacts,
+	}
+	rcpt.SetOnPayload(payload)
+
+	url := c.buildMessagesURL(account)
+	respBody, err := c.doRequest(ctx, "POST", url, payload, account.AccessToken)
+	if err != nil {
+		c.Log.Error("Failed to send contacts message", "error", err, "phone", rcpt.Phone)
+		return "", fmt.Errorf("failed to send contacts message: %w", err)
+	}
+	messageID, err := parseMessageID(respBody)
+	if err != nil {
+		return "", err
+	}
+	c.Log.Info("Contacts message sent", "message_id", messageID, "phone", rcpt.Phone, "count", len(cards))
+	return messageID, nil
+}
+
 // SendInteractiveButtons sends an interactive message with buttons or list
 // If buttons <= 3, sends as buttons; if 4-10, sends as list
 func (c *Client) SendInteractiveButtons(ctx context.Context, account *Account, rcpt Recipient, bodyText string, buttons []Button) (string, error) {
