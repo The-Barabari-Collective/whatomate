@@ -225,10 +225,10 @@ func TestRunChatGraph_ButtonsRePromptOnText(t *testing.T) {
 	assert.Equal(t, "b1", path[len(path)-1]["node"])
 }
 
-// TestRunChatGraph_UnknownButtonEndsFlow verifies that a click on a button
-// with no matching edge (and no "default" edge) terminates the flow rather
-// than tight-looping.
-func TestRunChatGraph_UnknownButtonEndsFlow(t *testing.T) {
+// TestRunChatGraph_UnknownButtonReasks verifies that a tap on a button the
+// current node does not own (e.g. from an earlier message) re-asks the
+// question instead of ending the flow.
+func TestRunChatGraph_UnknownButtonReasks(t *testing.T) {
 	app, org, account, contact, session := newGraphTestFixtures(t)
 
 	flow := &models.ChatbotFlow{
@@ -262,10 +262,48 @@ func TestRunChatGraph_UnknownButtonEndsFlow(t *testing.T) {
 	require.NoError(t, app.DB.First(session, session.ID).Error)
 	require.Equal(t, "b1", session.CurrentStep)
 
-	// Click an unknown button. No edge matches, no default → session completes.
+	// Tap a button this node does not own (e.g. from an earlier message).
+	// The question is asked again and the session stays on b1.
 	require.NoError(t, app.runChatGraph(account, contact, session, flow, "", "opt_z", nil))
 	require.NoError(t, app.DB.First(session, session.ID).Error)
+	assert.Equal(t, models.SessionStatusActive, session.Status)
+	assert.Equal(t, "b1", session.CurrentStep)
+
+	// A valid tap afterwards still advances.
+	require.NoError(t, app.runChatGraph(account, contact, session, flow, "A", "opt_a", nil))
+	require.NoError(t, app.DB.First(session, session.ID).Error)
 	assert.Equal(t, models.SessionStatusCompleted, session.Status)
+}
+
+// TestRunChatGraph_MissingNodeEndsSession: a session parked on a node that
+// was deleted from the flow is ended so the next message starts fresh.
+func TestRunChatGraph_MissingNodeEndsSession(t *testing.T) {
+	app, org, account, contact, session := newGraphTestFixtures(t)
+
+	flow := &models.ChatbotFlow{
+		BaseModel:       models.BaseModel{ID: uuid.New()},
+		OrganizationID:  org.ID,
+		WhatsAppAccount: account.Name,
+		Name:            "missing-node",
+		IsEnabled:       true,
+		Graph: models.JSONB{
+			"version":    2,
+			"entry_node": "e1",
+			"nodes":      []any{map[string]any{"id": "e1", "type": "end", "label": "done"}},
+			"edges":      []any{},
+		},
+	}
+	require.NoError(t, app.DB.Create(flow).Error)
+
+	session.CurrentFlowID = &flow.ID
+	session.CurrentStep = "deleted_node"
+	require.NoError(t, app.DB.Save(session).Error)
+
+	err := app.runChatGraph(account, contact, session, flow, "hello", "", nil)
+	require.Error(t, err)
+	require.NoError(t, app.DB.First(session, session.ID).Error)
+	assert.Equal(t, models.SessionStatusCompleted, session.Status)
+	assert.Equal(t, "", session.CurrentStep)
 }
 
 // TestParseChatGraph_InvalidGraph rejects malformed graphs at parse time
