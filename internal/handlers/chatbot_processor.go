@@ -204,6 +204,11 @@ func (a *App) processIncomingMessageFull(phoneNumberID string, msg IncomingTextM
 	// Clear chatbot tracking since client has replied
 	a.ClearContactChatbotTracking(contact.ID)
 
+	// A lead manager asking for today's leads gets the report instead of the bot.
+	if a.handleLeadsReportRequest(account, contact, messageText, buttonID) {
+		return
+	}
+
 	// A message that is exactly a flow trigger keyword restarts the bot, even
 	// after a handoff: close the contact's open transfers so the flow can run.
 	// Exact match only, so normal chat with an agent never reopens the bot.
