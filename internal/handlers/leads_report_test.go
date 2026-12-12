@@ -146,6 +146,7 @@ func TestHandleLeadsReportRequest_SendsSummaryAndCards(t *testing.T) {
 			"contact_name": "Priya",
 			"budget":       "₹25k–₹75k",
 			"timeline":     "1–3 months",
+			"features":     []any{"Booking", "Payments"},
 		},
 		LastActivityAt: now,
 	}
@@ -164,6 +165,7 @@ func TestHandleLeadsReportRequest_SendsSummaryAndCards(t *testing.T) {
 	assert.Contains(t, body, "Flow: Business Website")
 	assert.Contains(t, body, "Budget: ₹25k–₹75k")
 	assert.Contains(t, body, "Timeline: 1–3 months")
+	assert.Contains(t, body, "Features: Booking, Payments")
 	assert.NotContains(t, body, "Old Lead")
 	assert.NotContains(t, body, "Manual")
 	assert.NotContains(t, body, "Contact name")
