@@ -152,7 +152,7 @@ func leadAnswers(data models.JSONB) [][2]string {
 		if strings.HasPrefix(k, "_") || leadSkipKeys[k] {
 			continue
 		}
-		if s, ok := v.(string); ok && strings.TrimSpace(s) != "" {
+		if answerText(v) != "" {
 			keys = append(keys, k)
 		}
 	}
@@ -162,9 +162,27 @@ func leadAnswers(data models.JSONB) [][2]string {
 		out = append(out, [2]string{"Flow", strings.TrimSpace(flow)})
 	}
 	for _, k := range keys {
-		out = append(out, [2]string{humanizeKey(k), strings.TrimSpace(data[k].(string))})
+		out = append(out, [2]string{humanizeKey(k), answerText(data[k])})
 	}
 	return out
+}
+
+// answerText renders a stored answer: text as is, and a multi-select answer
+// (a list, e.g. from a WhatsApp Flow checkbox group) joined with commas.
+func answerText(v any) string {
+	switch val := v.(type) {
+	case string:
+		return strings.TrimSpace(val)
+	case []any:
+		parts := make([]string, 0, len(val))
+		for _, item := range val {
+			if s, ok := item.(string); ok && strings.TrimSpace(s) != "" {
+				parts = append(parts, strings.TrimSpace(s))
+			}
+		}
+		return strings.Join(parts, ", ")
+	}
+	return ""
 }
 
 // humanizeKey turns "project_budget" into "Project budget".
