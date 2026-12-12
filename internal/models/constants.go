@@ -40,6 +40,8 @@ const (
 	MessageTypeReaction    MessageType = "reaction"
 	MessageTypeLocation    MessageType = "location"
 	MessageTypeContact     MessageType = "contact"
+	// MessageTypeContacts is WhatsApp's contact-card message ("contacts").
+	MessageTypeContacts MessageType = "contacts"
 	// MessageTypeCall is a locally generated chat entry for a voice call —
 	// not a WhatsApp message type. Used to surface missed click-to-call calls
 	// in the conversation.
