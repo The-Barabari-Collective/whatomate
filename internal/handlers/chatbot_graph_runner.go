@@ -111,6 +111,10 @@ func (a *App) runChatGraph(
 		if node == nil {
 			a.Log.Error("chat graph node not found",
 				"session", session.ID, "node_id", session.CurrentStep, "flow", flow.ID)
+			// The node was deleted while this session was parked on it. End the
+			// session so the contact's next message starts fresh instead of
+			// failing silently until the session times out.
+			a.exitFlow(session)
 			return fmt.Errorf("node %q not found", session.CurrentStep)
 		}
 
@@ -250,6 +254,13 @@ func (a *App) execChatMessage(node *ChatNode, ctx *chatNodeCtx) (nodeOutcome, er
 // next edge and advance.
 // Config: { "body": "...", "buttons": [{ "id": "...", "title": "..." }, ...] }
 func (a *App) execChatButtons(node *ChatNode, ctx *chatNodeCtx) (nodeOutcome, error) {
+	// A tap on a button from an earlier message (e.g. the user scrolls up and
+	// picks again) carries an id this node does not own. Treat it as no input
+	// so the question is asked again, instead of ending the flow on an
+	// outcome that has no edge.
+	if !ctx.consumed && ctx.buttonID != "" && !nodeHasButton(node, ctx.buttonID) {
+		ctx.consumed = true
+	}
 	if !ctx.consumed && ctx.buttonID != "" {
 		ctx.consumed = true
 		// Persist the selection when the node configures store_as, mirroring
@@ -986,6 +997,23 @@ func intFromConfig(cfg map[string]any, key string, def int) int {
 		return v
 	}
 	return def
+}
+
+// nodeHasButton reports whether id is one of the node's configured buttons.
+// Nodes whose buttons carry no ids (legacy configs) accept any tap.
+func nodeHasButton(node *ChatNode, id string) bool {
+	hasIDs := false
+	for _, b := range buttonsFromConfig(node.Config) {
+		bid, _ := b["id"].(string)
+		if bid == "" {
+			continue
+		}
+		hasIDs = true
+		if bid == id {
+			return true
+		}
+	}
+	return !hasIDs
 }
 
 // buttonsFromConfig normalizes node.Config["buttons"] into the shape the
