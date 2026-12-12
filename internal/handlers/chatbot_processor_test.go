@@ -740,6 +740,69 @@ func TestMatchFlowTrigger_Match(t *testing.T) {
 	assert.Nil(t, noMatch)
 }
 
+func TestMatchExactFlowTrigger(t *testing.T) {
+	app := newProcessorTestApp(t)
+	org, account := createProcessorTestOrg(t, app)
+
+	triage := &models.ChatbotFlow{
+		BaseModel:       models.BaseModel{ID: uuid.New()},
+		OrganizationID:  org.ID,
+		WhatsAppAccount: account.Name,
+		Name:            "Triage",
+		TriggerKeywords: models.StringArray{"agencydemo"},
+		IsEnabled:       true,
+	}
+	website := &models.ChatbotFlow{
+		BaseModel:       models.BaseModel{ID: uuid.New()},
+		OrganizationID:  org.ID,
+		WhatsAppAccount: account.Name,
+		Name:            "Website",
+		TriggerKeywords: models.StringArray{"agencydemo-website"},
+		IsEnabled:       true,
+	}
+	require.NoError(t, app.DB.Create(triage).Error)
+	require.NoError(t, app.DB.Create(website).Error)
+
+	got := app.matchExactFlowTrigger(org.ID, "  AgencyDemo-Website ")
+	require.NotNil(t, got)
+	assert.Equal(t, website.ID, got.ID, "exact keyword must win over a substring match")
+
+	got = app.matchExactFlowTrigger(org.ID, "agencydemo")
+	require.NotNil(t, got)
+	assert.Equal(t, triage.ID, got.ID)
+
+	assert.Nil(t, app.matchExactFlowTrigger(org.ID, "I saw agencydemo yesterday"), "partial text must not match")
+	assert.Nil(t, app.matchExactFlowTrigger(org.ID, ""))
+}
+
+func TestCloseActiveTransfersForRestart(t *testing.T) {
+	app := newProcessorTestApp(t)
+	org, account := createProcessorTestOrg(t, app)
+	contact := testutil.CreateTestContact(t, app.DB, org.ID)
+
+	transfer := &models.AgentTransfer{
+		BaseModel:       models.BaseModel{ID: uuid.New()},
+		OrganizationID:  org.ID,
+		ContactID:       contact.ID,
+		WhatsAppAccount: account.Name,
+		PhoneNumber:     contact.PhoneNumber,
+		Status:          models.TransferStatusActive,
+		Source:          models.TransferSourceManual,
+		TransferredAt:   time.Now(),
+	}
+	require.NoError(t, app.DB.Create(transfer).Error)
+	require.True(t, app.hasActiveAgentTransfer(org.ID, contact.ID))
+
+	app.closeActiveTransfersForRestart(org.ID, contact.ID)
+
+	assert.False(t, app.hasActiveAgentTransfer(org.ID, contact.ID))
+	var reloaded models.AgentTransfer
+	require.NoError(t, app.DB.Where("id = ?", transfer.ID).First(&reloaded).Error)
+	assert.Equal(t, models.TransferStatusResumed, reloaded.Status)
+	assert.NotNil(t, reloaded.ResumedAt)
+	assert.Nil(t, reloaded.ResumedBy)
+}
+
 // =============================================================================
 // evaluateExpression (package-level, not on App)
 // =============================================================================
