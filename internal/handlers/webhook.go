@@ -325,8 +325,12 @@ func (a *App) WebhookHandler(r *fastglue.Request) error {
 					continue
 				}
 
-				// Process message asynchronously
-				go a.processIncomingMessage(phoneNumberID, msg, profileName)
+				// Process asynchronously, one message at a time per contact so
+				// quick replies reach the chatbot in order.
+				msg, profileName := msg, profileName
+				inboundMessages.enqueue(phoneNumberID+":"+msg.From, func() {
+					a.processIncomingMessage(phoneNumberID, msg, profileName)
+				})
 			}
 
 			// Process status updates
@@ -351,6 +355,9 @@ func (a *App) processIncomingMessage(phoneNumberID string, msg IncomingTextMessa
 			a.Log.Error("Panic recovered in processIncomingMessage", "panic", r, "phone_id", phoneNumberID, "message_id", msg.ID)
 		}
 	}()
+
+	unlock := a.lockContactAcrossInstances(phoneNumberID + ":" + msg.From)
+	defer unlock()
 
 	// Check for duplicate message - Meta sometimes sends the same message multiple times
 	if msg.ID != "" {
