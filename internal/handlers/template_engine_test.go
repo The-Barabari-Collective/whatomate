@@ -600,7 +600,7 @@ func TestFormatValue(t *testing.T) {
 		{"float64 decimal", 3.14, "3.14"},
 		{"bool true", true, "true"},
 		{"bool false", false, "false"},
-		{"slice", []any{"a", "b"}, "[a b]"},
+		{"slice", []any{"a", "b"}, "a, b"},
 		{"map", map[string]any{"k": "v"}, "map[k:v]"},
 	}
 

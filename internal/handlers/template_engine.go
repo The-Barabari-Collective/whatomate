@@ -430,6 +430,16 @@ func formatValue(value any) string {
 			return "true"
 		}
 		return "false"
+	case []any:
+		// Multi-select answers (e.g. a WhatsApp Flow CheckboxGroup) read as
+		// "Website, Mobile app" rather than Go's "[Website Mobile app]".
+		parts := make([]string, 0, len(v))
+		for _, item := range v {
+			parts = append(parts, formatValue(item))
+		}
+		return strings.Join(parts, ", ")
+	case []string:
+		return strings.Join(v, ", ")
 	default:
 		return fmt.Sprintf("%v", v)
 	}
