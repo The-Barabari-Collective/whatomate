@@ -729,6 +729,7 @@ func sanitizeScreensForMeta(screens []any) []any {
 	// First pass: collect form field names per screen
 	screenFields := collectFormFieldsPerScreen(screens)
 	allFieldNames := collectFormFieldNames(screens)
+	fieldTypes := collectFormFieldTypes(screens)
 
 	result := make([]any, len(screens))
 
@@ -762,12 +763,11 @@ func sanitizeScreensForMeta(screens []any) []any {
 					dataModel[k] = v
 				}
 			}
-			// Add entries for fields from previous screens
+			// Add entries for fields from previous screens. The declared type
+			// must match what the component produces: Meta rejects the flow when
+			// a CheckboxGroup (a list) is passed into a field declared "string".
 			for _, fieldName := range fieldsFromPreviousScreens {
-				dataModel[fieldName] = map[string]any{
-					"type":        "string",
-					"__example__": "",
-				}
+				dataModel[fieldName] = dataModelEntryForField(fieldTypes[fieldName])
 			}
 			newScreen["data"] = dataModel
 		}
@@ -806,6 +806,62 @@ func sanitizeScreensForMeta(screens []any) []any {
 	}
 
 	return result
+}
+
+// collectFormFieldTypes maps each (sanitized) form field name to the type of
+// the component that produces it.
+func collectFormFieldTypes(screens []any) map[string]string {
+	types := make(map[string]string)
+	for _, screen := range screens {
+		screenMap, ok := screen.(map[string]any)
+		if !ok {
+			continue
+		}
+		layout, ok := screenMap["layout"].(map[string]any)
+		if !ok {
+			continue
+		}
+		children, ok := layout["children"].([]any)
+		if !ok {
+			continue
+		}
+		for _, child := range children {
+			compMap, ok := child.(map[string]any)
+			if !ok {
+				continue
+			}
+			name, _ := compMap["name"].(string)
+			if name == "" {
+				continue
+			}
+			compType, _ := compMap["type"].(string)
+			types[sanitizeID(name)] = compType
+		}
+	}
+	return types
+}
+
+// dataModelEntryForField returns the screen data-model declaration for a
+// value carried over from an earlier screen, typed to match its component.
+func dataModelEntryForField(componentType string) map[string]any {
+	switch componentType {
+	case "CheckboxGroup", "ChipsSelector":
+		return map[string]any{
+			"type":        "array",
+			"items":       map[string]any{"type": "string"},
+			"__example__": []any{"example"},
+		}
+	case "OptIn":
+		return map[string]any{
+			"type":        "boolean",
+			"__example__": false,
+		}
+	default:
+		return map[string]any{
+			"type":        "string",
+			"__example__": "",
+		}
+	}
 }
 
 // collectFormFieldNames collects all form field names from all screens
@@ -1032,8 +1088,10 @@ func sanitizeComponentsWithPayload(children []any, allFieldNames []string, field
 				newAction["payload"] = payload
 			case "navigate":
 				// Navigate action: pass current screen's form fields to next screen
-				// Use ${form.fieldName} for current screen's fields
-				if len(thisScreenFields) > 0 {
+				// Use ${form.fieldName} for current screen's fields. A screen with
+				// no inputs of its own must still pass earlier answers along, or
+				// the next screen's data model is left without values.
+				if len(thisScreenFields) > 0 || len(fieldsFromPreviousScreens) > 0 {
 					payload := make(map[string]any)
 					// Pass previous screen data through
 					for _, fieldName := range fieldsFromPreviousScreens {
