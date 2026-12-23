@@ -227,3 +227,26 @@ func TestIncomingQueue_ContactsRunInParallel(t *testing.T) {
 	}
 	close(release)
 }
+
+func TestInbound_QueueTransferKeepsFlowNotes(t *testing.T) {
+	h, org := newInboundHarness(t)
+	flow := &models.ChatbotFlow{
+		BaseModel: models.BaseModel{ID: uuid.New()}, OrganizationID: org.ID,
+		Name: "handoff", IsEnabled: true, TriggerKeywords: models.StringArray{"handoff test"},
+		Graph: models.JSONB{"version": 2, "entry_node": "name",
+			"nodes": []any{
+				map[string]any{"id": "name", "type": "prompt", "label": "name", "config": map[string]any{"body": "Your name?", "store_as": "name"}},
+				map[string]any{"id": "done", "type": "transfer", "label": "done", "config": map[string]any{
+					"body": "Thanks!", "team_id": "_general", "notes": "Lead: {{name}}"}},
+			},
+			"edges": []any{map[string]any{"from": "name", "to": "done", "condition": "default"}}},
+	}
+	require.NoError(t, h.app.DB.Create(flow).Error)
+
+	h.text("handoff test")
+	h.text("Omer")
+
+	var transfer models.AgentTransfer
+	require.NoError(t, h.app.DB.Where("contact_id = ?", h.session().ContactID).First(&transfer).Error)
+	assert.Equal(t, "Lead: Omer", transfer.Notes, "the general queue keeps the flow's summary for the agent")
+}
