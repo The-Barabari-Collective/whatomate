@@ -877,7 +877,7 @@ func (a *App) execChatWhatsAppFlow(node *ChatNode, ctx *chatNodeCtx) (nodeOutcom
 		if ctx.session.SessionData == nil {
 			ctx.session.SessionData = models.JSONB{}
 		}
-		maps.Copy(ctx.session.SessionData, ctx.flowResponseData)
+		maps.Copy(ctx.session.SessionData, a.flowAnswersWithTitles(stringFromConfig(node.Config, "flow_id"), ctx.flowResponseData))
 		return nodeOutcome{outcome: "default"}, nil
 	}
 
@@ -1024,6 +1024,82 @@ func buttonsFromConfig(cfg map[string]any) []map[string]any {
 	for _, item := range raw {
 		if m, ok := item.(map[string]any); ok {
 			out = append(out, m)
+		}
+	}
+	return out
+}
+
+// flowAnswersWithTitles swaps option ids in a WhatsApp Flow response for the
+// option titles the contact saw (e.g. "Volunteers / donors" instead of
+// "volunteers"), so stored answers read well in messages, handoff notes and
+// reports. Values that match no option are kept as they are.
+func (a *App) flowAnswersWithTitles(metaFlowID string, data map[string]any) map[string]any {
+	if metaFlowID == "" || len(data) == 0 {
+		return data
+	}
+	var waFlow models.WhatsAppFlow
+	if err := a.DB.Where("meta_flow_id = ?", metaFlowID).First(&waFlow).Error; err != nil {
+		return data
+	}
+	screens := []any(waFlow.Screens)
+	if len(screens) == 0 && waFlow.FlowJSON != nil {
+		screens, _ = waFlow.FlowJSON["screens"].([]any)
+	}
+	titles := map[string]map[string]string{} // field name -> option id -> title
+	for _, screen := range screens {
+		screenMap, _ := screen.(map[string]any)
+		layout, _ := screenMap["layout"].(map[string]any)
+		children, _ := layout["children"].([]any)
+		for _, child := range children {
+			comp, _ := child.(map[string]any)
+			name, _ := comp["name"].(string)
+			options, _ := comp["data-source"].([]any)
+			if name == "" || len(options) == 0 {
+				continue
+			}
+			byID := map[string]string{}
+			for _, opt := range options {
+				optMap, _ := opt.(map[string]any)
+				id, _ := optMap["id"].(string)
+				title, _ := optMap["title"].(string)
+				if id == "" || title == "" {
+					continue
+				}
+				byID[id] = title
+				byID[sanitizeID(id)] = title // the id Meta saw
+			}
+			titles[name] = byID
+			titles[sanitizeID(name)] = byID
+		}
+	}
+	out := make(map[string]any, len(data))
+	for key, value := range data {
+		byID := titles[key]
+		if byID == nil {
+			out[key] = value
+			continue
+		}
+		switch v := value.(type) {
+		case string:
+			if title, ok := byID[v]; ok {
+				out[key] = title
+			} else {
+				out[key] = v
+			}
+		case []any:
+			mapped := make([]any, len(v))
+			for i, item := range v {
+				if id, ok := item.(string); ok {
+					if title, ok := byID[id]; ok {
+						mapped[i] = title
+						continue
+					}
+				}
+				mapped[i] = item
+			}
+			out[key] = mapped
+		default:
+			out[key] = value
 		}
 	}
 	return out
