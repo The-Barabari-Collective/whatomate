@@ -1217,7 +1217,9 @@ func (a *App) saveAndFinalizeTransfer(transfer *models.AgentTransfer, account *m
 }
 
 // createTransferToQueue creates an unassigned agent transfer that goes to the queue
-func (a *App) createTransferToQueue(account *models.WhatsAppAccount, contact *models.Contact, source models.TransferSource) {
+// notes is optional: a flow's Transfer node passes its templated summary of
+// the contact's answers so the agent sees it on the transfer.
+func (a *App) createTransferToQueue(account *models.WhatsAppAccount, contact *models.Contact, source models.TransferSource, notes ...string) {
 	if a.hasActiveAgentTransfer(account.OrganizationID, contact.ID) {
 		a.Log.Debug("Contact already has active transfer, skipping", "contact_id", contact.ID, "source", source)
 		return
@@ -1246,6 +1248,7 @@ func (a *App) createTransferToQueue(account *models.WhatsAppAccount, contact *mo
 		PhoneNumber:     contact.PhoneNumber,
 		Status:          models.TransferStatusActive,
 		Source:          source,
+		Notes:           strings.Join(notes, "\n"),
 		TransferredAt:   time.Now(),
 	}
 
