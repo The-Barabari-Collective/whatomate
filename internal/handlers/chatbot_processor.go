@@ -318,6 +318,14 @@ func (a *App) processIncomingMessageFull(phoneNumberID string, msg IncomingTextM
 			a.exitFlow(session)
 			return
 		}
+		if buttonID == "" && len(flowResponseData) == 0 {
+			if handled, err := a.handleFlowNavCommand(account, contact, session, flow, messageText); handled {
+				if err != nil {
+					a.Log.Error("Chat flow back/restart failed", "error", err, "session", session.ID, "flow", flow.ID)
+				}
+				return
+			}
+		}
 		if err := a.runChatGraph(account, contact, session, flow, messageText, buttonID, flowResponseData); err != nil {
 			a.Log.Error("Chat graph runner failed", "error", err, "session", session.ID, "flow", flow.ID)
 		}
